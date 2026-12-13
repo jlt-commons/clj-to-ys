@@ -1,6 +1,6 @@
 {:paths ["src"]
  :deps  {io.github.jlt-commons/instaparse
-         {:git/sha "111fae05f30ea0c4f6b13945d9505901649abc6d"}}
+         {:git/sha "95e76f3b63ad4645253f5c7a645d338e9cb1b4e5"}}
 
  :aliases
  {:test {:extra-paths ["test"]
