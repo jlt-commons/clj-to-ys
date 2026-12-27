@@ -22,11 +22,12 @@
   leading + must be escaped so YS does not strip it."
   [text]
   (boolean
-   (or (re-matches #"[!&*#%@`\|>,\[\]{}].*|\+.*" text)
-       (re-matches #"[-?:](\s.*|)" text)
-       (re-matches #"'[^']*'.+|\"[^\"]*\".+" text)
-       (.contains text ": ")
-       (.contains text " #"))))
+   (when-not (re-matches #"'[^']*'|\"([^\"\\\\]|\\\\.)*\"" text)
+     (or (re-matches #"[!&*#%@`\|>,\[\]{}].*|\+.*" text)
+         (re-matches #"[-?:](\s.*|)" text)
+         (re-matches #"'[^']*'.+|\"[^\"]*\".+" text)
+         (.contains text ": ")
+         (.contains text " #")))))
 
 (defn escape-plain
   "Prefix `+` when the text cannot stand as a YAML plain scalar."
@@ -48,12 +49,14 @@
       :bool (second form)
       :nil (second form)
       :kw (second form)
+      ;; YS doubles the backslash, and has \\{ for a set.
+      :char (str "\\\\" (second form))
       :str (escape-string (second form))
       :regex (str "#\"" (second form) "\"")
       :list (str "(" (join-args form) ")")
       :vec (str "[" (join-args form) "]")
       :map (str "{" (join-args form) "}")
-      :set (str "#{" (join-args form) "}")
+      :set (str "\\{" (join-args form) "}")
       :deref (str "(deref " (raw (second form)) ")")
       :syntax-quote (str "`" (raw (second form)))
       :unquote (str "~" (raw (second form)))

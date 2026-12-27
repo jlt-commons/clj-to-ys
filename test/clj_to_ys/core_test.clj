@@ -81,3 +81,31 @@ each x (fizzbuzz 1 101):
   say: x
 "]
     (is (= ys (c/translate clj)))))
+
+(defn- line [clj] (subs (c/translate clj) 6))
+
+(deftest every-argument-is-kept
+  (is (= "say: +'a' b\n" (line "(println \"a\" b)")))
+  (is (= "print: +'a' b\n" (line "(print \"a\" b)")))
+  (is (= "print:\n" (line "(print)")))
+  (testing "and the call is escaped once"
+    (is (= "f: +[1 2] {:a 1}\n" (line "(f [1 2] {:a 1})")))))
+
+(deftest characters-and-sets-are-written-as-ys-does
+  (is (= "=>: \\\\a\n" (line "\\a")))
+  (is (= "f: \\\\space \\{1 2}\n" (line "(f \\space #{1 2})"))))
+
+(deftest an-if-without-an-else-is-a-when
+  (is (= "when c:\n  f: x\n" (line "(if c (f x))"))))
+
+(deftest a-lone-string-needs-no-escape
+  (is (= "=>: 'a: b # c'\n" (line "\"a: b # c\""))))
+
+(deftest what-has-no-translation-is-refused
+  (doseq [clj ["(def x)" "(def x \"doc\" 1)"
+               "(defn f)" "(defn f \"doc\" [x] x)" "(defn f [{:keys [a]}] a)"
+               "(let [[a b] xs] a)" "(fn g [x] x)" "(fn [[a b]] a)"
+               "(doseq [x xs y ys] (f x y))" "(doseq [x xs :when (odd? x)] (f x))"
+               "(map (fn [n] n) xs ys)" "(map (fn [n] n))"
+               "(cond a 1 b)" "(if c)" "(if a b c d)"]]
+    (is (thrown-with-msg? Exception #"Can't translate" (c/translate clj)) clj)))

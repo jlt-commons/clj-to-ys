@@ -23,7 +23,7 @@
   (is (= "(f 1)" (r/expr [:list [:sym "f"] [:num "1"]]))) ; ( is safe in YAML
   (is (= "+[1 2]" (r/expr [:vec [:num "1"] [:num "2"]])))
   (is (= "+{:a 1}" (r/expr [:map [:kw ":a"] [:num "1"]])))
-  (is (= "+#{1}" (r/expr [:set [:num "1"]])))
+  (is (= "\\{1}" (r/expr [:set [:num "1"]])))
   (is (= "+#\"a\\db\"" (r/expr [:regex "a\\db"]))))
 
 (deftest reader-shorthand-reconstruction

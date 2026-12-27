@@ -47,8 +47,10 @@ YS's `..` range is inclusive, Clojure's `range` is exclusive. Numeric
 literal ends are decremented to compensate (`(range 1 101)` → `(1 .. 100)`);
 symbol ends are left as-is and stay one element longer. `let` becomes flat
 assignments, which is fine at top level but does not preserve local scope.
-Forms outside the grammar (metadata-heavy code, reader conditionals) will
-be rejected with a parse error rather than mistranslated.
+Forms outside the grammar (metadata-heavy code, reader conditionals) are
+rejected with a parse error rather than mistranslated. Forms it can read but
+has no translation for, such as destructuring, docstrings, a named `fn` or a
+`doseq` over several collections, are rejected with "Can't translate".
 
 ## Develop
 

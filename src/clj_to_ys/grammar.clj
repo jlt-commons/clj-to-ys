@@ -16,31 +16,35 @@
    ws = <#\"[ ,\\r\\n\\t]+\">
    comment = <#\";[^\\r\\n]*\">
 
-   <item> = list | vector | map | set | discard | var-ref | regex-literal
+   <item> = discard | value
+   <value> = list | vector | map | set | var-ref | regex-literal
           | syntax-quote | unquote-splicing | unquote | quote | deref
           | meta-scalar | meta-map
-          | string | keyword | word
+          | string | char | keyword | word
+
+   <arg> = <spacing?> (<discard> <spacing?>)* value
 
    list = <'('> <spacing?> form* <spacing?> <')'>
    vector = <'['> <spacing?> form* <spacing?> <']'>
    set = <'#{'> <spacing?> form* <spacing?> <'}'>
-   map = <'{'> <spacing?> pair* <spacing?> <'}'>
-   pair = form form
+   map = <'{'> pair* <spacing?> (<discard> <spacing?>)* <'}'>
+   pair = arg arg
 
-   discard = <'#_'> form
-   var-ref = <\"#'\"> form
+   discard = <'#_'> arg
+   var-ref = <\"#'\"> arg
    regex-literal = <'#'> string-literal
-   quote = <\"'\"> form
-   syntax-quote = <'`'> form
-   unquote-splicing = <'~@'> form
-   unquote = <#'~(?!@)'> form
-   deref = <'@'> form
-   meta-scalar = <#\"\\^[^\\s()\\[\\]{}]+\"> <spacing?> form
-   meta-map = <'^'> <spacing?> map <spacing?> form
+   quote = <\"'\"> arg
+   syntax-quote = <'`'> arg
+   unquote-splicing = <'~@'> arg
+   unquote = <#'~(?!@)'> arg
+   deref = <'@'> arg
+   meta-scalar = <#\"\\^[^\\s()\\[\\]{}]+\"> arg
+   meta-map = <'^'> <spacing?> map arg
 
+   char = <#'\\\\'> #'(newline|space|tab|return|formfeed|backspace|u[0-9a-fA-F]{4}|o[0-7]{1,3}|[\\s\\S])'
    string = string-literal
    string-literal = <'\"'> #'([^\"\\\\]|\\\\.)*' <'\"'>
-   keyword = #':{1,2}[^ ,\\r\\n\\t()\\[\\]{}@~]+'
+   keyword = #':{1,2}[^ ,\\r\\n\\t()\\[\\]{}@~;\"]+'
    word = #'[^ ,\\r\\n\\t()\\[\\]{}@~\\\"\\'`^~\\\\;:#]+'")
 
 (defn- clean-children
@@ -72,6 +76,7 @@
    :string-literal (fn [raw] [:str raw])
    :string      (fn [form] form)
    :regex-literal (fn [form] [:regex (second form)])
+   :char        (fn [text] [:char text])
    :keyword     (fn [text] [:kw text])
    :word        re-tag-word
    :syntax-quote (fn [form] [:syntax-quote form])

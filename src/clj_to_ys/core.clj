@@ -38,14 +38,27 @@
     (let [h (second form)]
       (when (sym? h) (second h)))))
 
+(defn- unsupported!
+  "Refuses a form there is no translation for, so that none of it gets lost."
+  [what form]
+  (throw (ex-info (str "Can't translate " what ": " (r/raw form)) {:form form})))
+
+(defn- name-text-of
+  "Text of a symbol that names or binds something in form."
+  [target form]
+  (if (and target (sym? target))
+    (second target)
+    (unsupported! "a binding that isn't a plain symbol" form)))
+
 (defn- strip-vec [form]
   (when (= :vec (first form)) (vec (rest form))))
 
 (defn- fn-args-text
   "Render a defn/fn args vector: [a b] -> (a b), [& xs] -> (*xs)."
   [args]
-  (let [parts (reduce (fn [acc arg]
-                        (let [text (second arg)]
+  (let [args (or args (unsupported! "a function without an argument vector" [:vec]))
+        parts (reduce (fn [acc arg]
+                        (let [text (name-text-of arg (into [:vec] args))]
                           (cond
                             (= "&" text)        (conj acc :var)
                             (= :var (peek acc)) (conj (pop acc) (str "*" text))
@@ -123,7 +136,8 @@
   "f args... -> \"f: arg1 arg2\" (bare key for zero args)."
   [head args]
   (if (seq args)
-    (str head ": " (str/join " " (map expr* args)))
+    ;; Escaped once as a whole, since YS strips one + from the front.
+    (str head ": " (r/escape-plain (str/join " " (map expr*-raw args))))
     (str head ":")))
 
 (defn- parse-arity
@@ -146,8 +160,13 @@
 (defn- defn-lines [form]
   (let [name-text (second (nth form 2))
         tail (drop 3 form)   ; single arity: args vec + body; multi: arity lists
-        first-args (strip-vec (first tail))]
+        first-args (when (seq tail) (strip-vec (first tail)))]
     (cond
+      (not (or first-args
+               (and (seq tail)
+                    (every? #(and (list? %) (second %) (strip-vec (second %))) tail))))
+      (unsupported! "a defn with anything but arguments and bodies" form)
+
       ;; single arity: args vector follows the name directly
       first-args
       (into [(str "defn " name-text (fn-args-text first-args) ":")]
@@ -177,11 +196,13 @@
   (let [bindings (partition 2 (strip-vec (nth form 2)))
         body (drop 3 form)]
     (into (mapv (fn [binding]
-                  (str (second (first binding)) " =: " (expr* (second binding))))
+                  (str (name-text-of (first binding) form) " =: " (expr* (second binding))))
                 bindings)
           (mapcat statement-lines body))))
 
 (defn- if-lines [form]
+  (when-not (= 3 (count (args-of form)))
+    (unsupported! "an if without two branches" form))
   (into [(str "if " (expr* (nth form 2)) ":")]
         (concat (prefix2 (statement-lines (nth form 3)))
                 (prefix2 (statement-lines (nth form 4))))))
@@ -191,6 +212,8 @@
         (mapcat #(prefix2 (statement-lines %)) (drop 3 form))))
 
 (defn- cond-lines [form]
+  (when (odd? (count (args-of form)))
+    (unsupported! "a cond with a test and no value" form))
   (into ["cond:"]
         (map (fn [clause]
                (let [test (first clause)
@@ -206,14 +229,20 @@
         bound (first binding-children)
         coll (second binding-children)
         body (drop 3 form)]
-    (into [(str "each " (second bound) " " (expr* coll) ":")]
+    (when-not (= 2 (count binding-children))
+      (unsupported! "a doseq with more than one binding" form))
+    (into [(str "each " (name-text-of bound form) " " (expr* coll) ":")]
           (mapcat #(prefix2 (statement-lines %)) body))))
 
 (defn- fn-lines [form]
+  (when-not (and (seq (args-of form)) (strip-vec (nth form 2)))
+    (unsupported! "a fn with a name or several arities" form))
   (into [(str "fn" (fn-args-text (strip-vec (nth form 2))) ":")]
         (mapcat #(prefix2 (statement-lines %)) (drop 3 form))))
 
 (defn- map-lines [form]
+  (when-not (= 2 (count (args-of form)))
+    (unsupported! "a map of a fn over anything but one collection" form))
   (into [(str "map _ " (expr* (nth form 3)) ":")]
         (prefix2 (statement-lines (nth form 2)))))
 
@@ -224,20 +253,21 @@
     [(str "=>: " (expr* form))]
     (let [head (head-of form)]
       (cond
-        (= "def" head)     [(str (second (nth form 2)) " =: " (expr* (nth form 3)))]
+        (= "def" head)     (if (= 2 (count (args-of form)))
+                             [(str (name-text-of (nth form 2) form) " =: " (expr* (nth form 3)))]
+                             (unsupported! "a def without a value or with a docstring" form))
         (= "defn" head)    (defn-lines form)
         (= "let" head)     (let-lines form)
+        ;; Without an else, an if is a when.
+        (and (= "if" head) (= 2 (count (args-of form)))) (when-lines form)
         (= "if" head)      (if-lines form)
         (= "when" head)    (when-lines form)
         (= "cond" head)    (cond-lines form)
         (= "doseq" head)   (doseq-lines form)
         (= "fn" head)      (fn-lines form)
-        (and (= "map" head) (= "fn" (head-of (nth form 2))))
+        (and (= "map" head) (seq (args-of form)) (= "fn" (head-of (nth form 2))))
         (map-lines form)
-        (= "println" head) (if (seq (args-of form))
-                             [(str "say: " (expr* (nth form 2)))]
-                             ["say:"])
-        (= "print" head)   [(str "print: " (expr* (nth form 2)))]
+        (= "println" head) [(pair-line "say" (args-of form))]
         head               [(pair-line head (args-of form))]
         :else              [(str "=>: " (expr* form))]))))
 
