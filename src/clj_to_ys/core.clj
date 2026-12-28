@@ -4,15 +4,16 @@
   Follows the translation patterns documented in the official YS
   'From Clojure to YS' tutorial and cheat sheet: top level forms become
   mapping pairs, defn uses paren args, let becomes assignments, doseq
-  becomes each, range becomes the inclusive .. operator.
+  becomes each, a range up from one whole number to another becomes the
+  inclusive .. operator.
 
   statement-lines returns lines whose own head is at relative column 0 and
   whose nested lines carry relative indentation; callers prefix every line
   with their own indent, so nesting composes.
 
   Known semantic divergences (documented, mechanical translation):
-  * (range a b) -> (a .. b); .. is inclusive so a numeric literal end is
-    decremented to compensate; symbol ends are left as-is.
+  * let becomes flat assignments, so its names stay set for the statements
+    after it. A let where that would change a later statement is refused.
   * str with string parts is folded into an interpolated string."
   (:require [clj-to-ys.grammar :as g]
             [clj-to-ys.render :as r]
@@ -20,7 +21,7 @@
 
 (def ^:private comparisons #{">" "<" ">=" "<=" "=" "not="})
 
-(declare expr* statement-lines)
+(declare expr* statement-lines body-lines)
 
 ;;; ---------------------------------------------------------------- helpers
 
@@ -91,9 +92,11 @@
                        parts))
       (str "\"" (str/join (map inside (partition 2 1 [nil] parts))) "\""))))
 
-(defn- num-dec [text]
-  (try (str (dec (Long/parseLong text)))
-       (catch Exception _ text)))
+(defn- whole-number
+  "The value of a plain decimal integer literal, else nil."
+  [form]
+  (when (and (= :num (first form)) (re-matches #"-?(0|[1-9][0-9]*)" (second form)))
+    (parse-long (second form))))
 
 (declare expr*-raw)
 
@@ -124,10 +127,12 @@
         (and (= "dec" head) one-name?)
         (str (expr*-raw (first args)) ".dec()")
 
-        (and (= "range" head) (= 2 (count args)))
-        (let [end (second args)
-              hi (if (= :num (first end)) (num-dec (second end)) (expr*-raw end))]
-          (str "(" (expr*-raw (first args)) " .. " hi ")"))
+        ;; .. includes its end and counts down when that is below the start, and
+        ;; ys 0.3.9 makes an empty vec of (3 .. 3), so it only stands in for a
+        ;; range known here to have two numbers or more.
+        (and (= "range" head) (= 2 (count args)) (every? whole-number args)
+             (< (inc (whole-number (first args))) (whole-number (second args))))
+        (str "(" (whole-number (first args)) " .. " (dec (whole-number (second args))) ")")
 
         (and (= "str" head) (str-parts->interpolation form))
         (str-parts->interpolation form)
@@ -189,7 +194,7 @@
       ;; single arity: args vector follows the name directly
       first-args
       (into [(str "defn " name-text (fn-args-text first-args) ":")]
-            (mapcat #(prefix2 (statement-lines %)) (rest tail)))
+            (prefix2 (body-lines (rest tail))))
 
       ;; zero-arg arity calling self with one constant + normal arity
       ;; -> default argument sugar (single-arg main arity)
@@ -200,7 +205,7 @@
             zero-call (first (second (parse-arity (first tail))))
             default-text (expr*-raw (first (args-of zero-call)))]
         (into [(str "defn " name-text "(" (second (first args)) "=" default-text "):")]
-              (mapcat #(prefix2 (statement-lines %)) body)))
+              (prefix2 (body-lines body))))
 
       ;; multi arity: one (args): body pair per arity
       :else
@@ -217,18 +222,22 @@
     (into (mapv (fn [binding]
                   (str (name-text-of (first binding) form) " =: " (expr* (second binding))))
                 bindings)
-          (mapcat statement-lines body))))
+          (body-lines body))))
 
 (defn- if-lines [form]
   (when-not (= 3 (count (args-of form)))
     (r/unsupported! "an if without two branches" form))
-  (into [(str "if " (expr* (nth form 2)) ":")]
-        (concat (prefix2 (statement-lines (nth form 3)))
-                (prefix2 (statement-lines (nth form 4))))))
+  (let [then (statement-lines (nth form 3))
+        else (statement-lines (nth form 4))
+        one? (fn [lines] (= 1 (count (remove #(str/starts-with? % " ") lines))))]
+    (into [(str "if " (expr* (nth form 2)) ":")]
+          (if (and (one? then) (one? else))
+            (concat (prefix2 then) (prefix2 else))
+            (prefix2 (concat ["then:"] (prefix2 then) ["else:"] (prefix2 else)))))))
 
 (defn- when-lines [form]
   (into [(str "when " (expr* (nth form 2)) ":")]
-        (mapcat #(prefix2 (statement-lines %)) (drop 3 form))))
+        (prefix2 (body-lines (drop 3 form)))))
 
 (defn- cond-lines [form]
   (when (odd? (count (args-of form)))
@@ -251,13 +260,13 @@
     (when-not (= 2 (count binding-children))
       (r/unsupported! "a doseq with more than one binding" form))
     (into [(str "each " (name-text-of bound form) " " (expr* coll) ":")]
-          (mapcat #(prefix2 (statement-lines %)) body))))
+          (prefix2 (body-lines body)))))
 
 (defn- fn-lines [form]
   (when-not (and (seq (args-of form)) (strip-vec (nth form 2)))
     (r/unsupported! "a fn with a name or several arities" form))
   (into [(str "fn" (fn-args-text (strip-vec (nth form 2))) ":")]
-        (mapcat #(prefix2 (statement-lines %)) (drop 3 form))))
+        (prefix2 (body-lines (drop 3 form)))))
 
 (defn- map-lines [form]
   (when-not (= 2 (count (args-of form)))
@@ -292,9 +301,83 @@
         head               [(pair-line (r/head head) (args-of form))]
         :else              [(str "=>: " (expr* form))]))))
 
+;;; ---------------------------------------------------------------- let scope
+
+(defn- uses?
+  "True when form refers to the name from outside form."
+  [form target]
+  (let [in-bindings? (fn [bindings body]
+                       ;; Each value sees the names before it, the body sees all.
+                       (loop [[bound value & more :as left] bindings]
+                         (cond
+                           (empty? left)                  (boolean (some #(uses? % target) body))
+                           (and value (uses? value target)) true
+                           (= [:sym target] bound)        false
+                           (and bound (not (sym? bound)) (uses? bound target)) true
+                           :else                          (recur more))))
+        in-arity? (fn [args body]
+                    (and (not-any? #(uses? % target) args)
+                         (boolean (some #(uses? % target) body))))
+        head (when (vector? form) (head-of form))]
+    (cond
+      (not (vector? form)) false
+      (sym? form)          (= target (second form))
+
+      (and (#{"let" "loop" "for" "doseq"} head) (strip-vec (nth form 2 nil)))
+      (in-bindings? (strip-vec (nth form 2)) (drop 3 form))
+
+      (and (= "fn" head) (strip-vec (nth form 2 nil)))
+      (in-arity? (strip-vec (nth form 2)) (drop 3 form))
+
+      (and (= "defn" head) (strip-vec (nth form 3 nil)))
+      (or (uses? (nth form 2) target)
+          (in-arity? (strip-vec (nth form 3)) (drop 4 form)))
+
+      :else (boolean (some #(uses? % target) (rest form))))))
+
+(defn- leaked-names
+  "The names a statement leaves set for the ones after it, in order."
+  [form]
+  (when (and (= "let" (head-of form)) (strip-vec (nth form 2 nil)))
+    (concat (keep #(when (sym? (first %)) (second (first %)))
+                  (partition 2 (strip-vec (nth form 2))))
+            (mapcat leaked-names (drop 3 form)))))
+
+(defn- refuse-leak! [target form]
+  (r/unsupported! (str "a let whose " target " is also used outside it") form))
+
+(defn- body-lines
+  "Statement lines of forms that run one after another in the same scope."
+  [forms]
+  (doseq [[form & later] (take-while seq (iterate rest forms))
+          target (leaked-names form)]
+    (when (some #(uses? % target) later)
+      (refuse-leak! target form)))
+  (mapcat statement-lines forms))
+
+(defn- makes-fn? [form]
+  (and (vector? form)
+       (or (contains? #{"fn" "defn"} (head-of form))
+           (boolean (some makes-fn? (rest form))))))
+
+(defn- check-top-level!
+  "A top level assignment is a def, so it also reaches functions made before it
+  and is seen by functions that kept an earlier value of the same name."
+  [forms]
+  (doseq [[i form] (map-indexed vector forms)
+          target (leaked-names form)]
+    (when (some #(uses? % target) (take i forms))
+      (refuse-leak! target form)))
+  (let [repeated (into #{} (keep (fn [[n c]] (when (< 1 c) n)))
+                       (frequencies (mapcat leaked-names forms)))]
+    (doseq [form forms]
+      (when-let [target (and (makes-fn? form) (some repeated (leaked-names form)))]
+        (refuse-leak! target form)))))
+
 (defn translate
   "Translate Clojure source text to a YS program string."
   [source]
   (let [forms (g/parse-forms source)
-        lines (mapcat statement-lines forms)]
+        _ (check-top-level! forms)
+        lines (body-lines forms)]
     (str (str/join "\n" (into ["!ys-0"] lines)) "\n")))

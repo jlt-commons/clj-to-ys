@@ -45,10 +45,11 @@ Library:
 
 ## Known divergences
 
-YS's `..` range is inclusive, Clojure's `range` is exclusive. Numeric
-literal ends are decremented to compensate (`(range 1 101)` → `(1 .. 100)`);
-symbol ends are left as-is and stay one element longer. `let` becomes flat
-assignments, which is fine at top level but does not preserve local scope.
+YS's `..` range is inclusive, Clojure's `range` is exclusive, so
+`(range 1 101)` → `(1 .. 100)`. Any other range stays a call to
+`range`, as does one with fewer than two numbers, since `..` would count down. `let` becomes flat assignments, so its names stay set
+afterwards. A `let` that would change a later statement that way is rejected
+with "Can't translate a let whose x is also used outside it".
 YS's `eq`, `sub` and the other named operators return a function when called
 with one argument, where Clojure's return a value.
 

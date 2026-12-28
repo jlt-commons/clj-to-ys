@@ -70,7 +70,7 @@
   (println x))"
         ys "!ys-0
 defn fizzbuzz(start finish):
-  map _ (start .. finish):
+  map _ (range start finish):
     fn(n):
       cond:
         (zero? (mod n 15)): 'FizzBuzz'
@@ -124,3 +124,38 @@ each x (fizzbuzz 1 101):
 (deftest an-interpolated-name-ends-where-it-should
   (is (= "f: \"${x}abc\"\n" (line "(f (str x \"abc\"))")))
   (is (= "f: +\"$x costs \\$5\"\n" (line "(f (str x \" costs $5\"))"))))
+
+(deftest a-range-stops-before-its-end
+  (is (= "f: (1 .. 4)\n" (line "(f (range 1 5))")))
+  (testing ".. includes its end, so an end that isn't known here keeps range"
+    (is (= "f: (range 1 n)\n" (line "(f (range 1 n))")))
+    (is (= "f: (range 1 (count xs))\n" (line "(f (range 1 (count xs)))")))
+    (is (= "f: (range a 5)\n" (line "(f (range a 5))")))
+    (is (= "f: (range 0 2.5)\n" (line "(f (range 0 2.5))"))))
+  (testing ".. counts down where range is empty"
+    (is (= "f: (range 5 0)\n" (line "(f (range 5 0))")))
+    (is (= "f: (range 1 1)\n" (line "(f (range 1 1))"))))
+  (testing "ys makes an empty vec of (3 .. 3)"
+    (is (= "f: (range 3 4)\n" (line "(f (range 3 4))")))))
+
+(deftest an-if-with-a-longer-branch-names-both
+  (is (= "if c:\n  then:\n    y =: 1\n    f: y\n  else:\n    g: x\n"
+         (line "(if c (let [y 1] (f y)) (g x))")))
+  (is (= "if c:\n  when d:\n    f: x\n  g: x\n" (line "(if c (when d (f x)) (g x))"))))
+
+(deftest a-let-that-would-change-a-later-statement-is-refused
+  (doseq [clj ["(defn f [x] (let [x 9] (g x)) (h x))"
+               "(defn f [x] (let [y 1] (let [x 9] (g x))) (h x))"
+               "(def x 1) (let [x 2] (g x)) (h x)"
+               "(when a (let [x 2] (g x)) (h x))"
+               "(def x 1) (defn f [] x) (let [x 2] (g (f)))"
+               "(let [y 1] (defn f [] y)) (let [y 2] (g (f)))"
+               "(let [x 1] (g x)) (let [y x] (h y))"]]
+    (is (thrown-with-msg? Exception #"Can't translate a let whose" (c/translate clj)) clj))
+  (doseq [clj ["(defn f [x] (let [y 9] (g y)) (h x))"
+               "(defn f [x] (g x) (let [x 9] (h x)))"
+               "(let [y 1] (g y)) (let [y 2] (h y))"
+               "(let [x 1] (g x)) (defn f [x] (h x))"
+               "(let [x 1 x (inc x)] (g x))"
+               "(defn f [x] (if x (let [x 1] (g x)) (h x)) (k x))"]]
+    (is (string? (c/translate clj)) clj)))
