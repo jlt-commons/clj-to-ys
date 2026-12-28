@@ -86,6 +86,8 @@
                    (r/interpolable (r/string-value (second part)))))]
     (when (and (some #(= :str (first %)) parts)
                (some #(= :sym (first %)) parts)
+               ;; ys reads "$x" as x itself, which need not be a string.
+               (next (remove #(= "" (second %)) parts))
                (every? #(or (= :str (first %))
                             (and (= :sym (first %))
                                  (re-matches #"[a-zA-Z][a-zA-Z0-9]*(-[a-zA-Z0-9]+)*" (second %))))

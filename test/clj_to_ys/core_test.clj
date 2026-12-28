@@ -123,6 +123,7 @@ each x (fizzbuzz 1 101):
 
 (deftest an-interpolated-name-ends-where-it-should
   (is (= "f: \"${x}abc\"\n" (line "(f (str x \"abc\"))")))
+  (is (= "f: (str '' x)\n" (line "(f (str \"\" x))")) "\"$x\" is x, not a string")
   (is (= "f: +\"$x costs \\$5\"\n" (line "(f (str x \" costs $5\"))"))))
 
 (deftest a-range-stops-before-its-end

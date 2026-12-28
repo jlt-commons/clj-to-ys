@@ -49,3 +49,9 @@
   (doseq [text ["*out*" "->" "x'" "a_b" ".foo" "Foo."]]
     (is (thrown-with-msg? Exception #"Can't translate" (r/expr [:sym text])) text))
   (is (= "mul" (r/expr [:sym "*"])) "a bare * would be read as an operator"))
+
+(deftest a-string-ys-would-change-is-refused
+  (doseq [text ["it's a \\\\ b" ": #" ": \\\\ "]]
+    (is (thrown-with-msg? Exception #"Can't translate a string that ys would change"
+                          (r/raw [:str text])) text))
+  (is (= "'a\\ b'" (r/raw [:str "a\\\\ b"]))))

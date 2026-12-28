@@ -59,7 +59,10 @@
   (let [value (string-value text)]
     (if (or (re-find #"['\x00-\x1f\x7f]" value)
             (and (not alone?) (re-find #": | #" value)))
-      (str "\"" (interpolable value) "\"")
+      ;; ys 0.3.9 drops a \\ before a space or #, and adds one in ":\ \#".
+      (if (re-find #"\\[ #]|: #" value)
+        (unsupported! "a string that ys would change" [:str text])
+        (str "\"" (interpolable value) "\""))
       (str "'" value "'"))))
 
 (defn- regex [text]
