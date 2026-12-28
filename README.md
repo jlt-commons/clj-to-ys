@@ -35,7 +35,9 @@ Library:
 - `if` / `when` / `cond` → block conditionals with `else:` for `:else`
 - `doseq` → `each x coll:` (eager, like YS's own `each`)
 - `(map (fn [n] ...) coll)` → `map _ coll:` with the fn body indented
-- `(inc x)` → `x.inc()`, comparisons `(> a b)` → `a > b`
+- `(inc x)` → `x.inc()`, comparisons `(> a b)` → `a > b`, `(= a b)` → `a == b`
+- an operator passed as a function → its YS name (`(reduce + xs)` → `reduce: add xs`)
+- `#"a\d"` → `/a\d/`, `\a` → `\\a`, `#{1 2}` → `\{1 2}`, `my.ns/f` → `my::ns/f`
 - `(str "a" x "!")` → `"a$x!"`
 - `println`/`print` → `say`/`print`
 - anything else renders as plain Clojure-in-a-scalar, with the YS `+`
@@ -47,10 +49,15 @@ YS's `..` range is inclusive, Clojure's `range` is exclusive. Numeric
 literal ends are decremented to compensate (`(range 1 101)` → `(1 .. 100)`);
 symbol ends are left as-is and stay one element longer. `let` becomes flat
 assignments, which is fine at top level but does not preserve local scope.
+YS's `eq`, `sub` and the other named operators return a function when called
+with one argument, where Clojure's return a value.
+
 Forms outside the grammar (metadata-heavy code, reader conditionals) are
 rejected with a parse error rather than mistranslated. Forms it can read but
 has no translation for, such as destructuring, docstrings, a named `fn` or a
-`doseq` over several collections, are rejected with "Can't translate".
+`doseq` over several collections, are rejected with "Can't translate". So are
+the names YS can't read: `->`, `*out*`, `a_b`, `x'`, `Foo.`, `.method` and
+`::keyword`, and syntax quotes.
 
 ## Develop
 

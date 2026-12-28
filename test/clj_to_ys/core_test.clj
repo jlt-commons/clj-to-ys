@@ -109,3 +109,18 @@ each x (fizzbuzz 1 101):
                "(map (fn [n] n) xs ys)" "(map (fn [n] n))"
                "(cond a 1 b)" "(if c)" "(if a b c d)"]]
     (is (thrown-with-msg? Exception #"Can't translate" (c/translate clj)) clj)))
+
+(deftest equality-and-nested-comparisons
+  (is (= "f: a == b\n" (line "(f (= a b))")))
+  (is (= "f: (a > b) c\n" (line "(f (> a b) c)")))
+  (is (= "=>: a != b\n" (line "(not= a b)")))
+  (is (= "=>: a > b\n" (line "(> a b)")) "> can't start a YAML key"))
+
+(deftest an-operator-passed-as-a-function-goes-by-name
+  (is (= "reduce: add xs\n" (line "(reduce + xs)")))
+  (is (= "f: (quote (+ 1 2))\n" (line "(f '(+ 1 2))")))
+  (is (thrown-with-msg? Exception #"Can't translate a quoted operator" (c/translate "(f '+)"))))
+
+(deftest an-interpolated-name-ends-where-it-should
+  (is (= "f: \"${x}abc\"\n" (line "(f (str x \"abc\"))")))
+  (is (= "f: +\"$x costs \\$5\"\n" (line "(f (str x \" costs $5\"))"))))
