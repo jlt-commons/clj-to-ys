@@ -44,3 +44,18 @@
 (deftest parse-failure-is-informative
   (is (thrown-with-msg? Exception #"Parse error"
                         (g/parse-forms "(unclosed"))))
+
+(deftest parses-character-literals
+  (is (= [[:list [:sym "f"] [:char "a"] [:char "space"] [:char "("] [:char "u0041"] [:char "\\"]]]
+         (g/parse-forms "(f \\a \\space \\( \\u0041 \\\\)")))
+  (is (= [[:char "s"]] (g/parse-forms "\\s"))))
+
+(deftest a-comment-ends-a-keyword
+  (is (= [[:kw ":a"] [:kw ":b"]] (g/parse-forms ":a;note\n:b"))))
+
+(deftest a-prefix-skips-what-is-discarded
+  (doseq [[prefix tag] {"@" :deref "`" :syntax-quote "~" :unquote "~@" :unquote-splicing}]
+    (is (= [[tag [:sym "x"]]] (g/parse-forms (str prefix "#_nil ; why\n x"))) prefix))
+  (is (= [[:sym "c"]] (g/parse-forms "#_ #_ a b c")))
+  (is (= [[:map [:kw ":a"] [:num "1"]]] (g/parse-forms "{:a #_0 1 #_2}")))
+  (is (= [[:map]] (g/parse-forms "{#_0}"))))
